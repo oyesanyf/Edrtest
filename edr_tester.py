@@ -550,6 +550,59 @@ def main():
         help="Download and install Atomic Red Team and Invoke-AtomicRedTeam directly into the project root folder",
     )
 
+    # Google Research Harness² (Recursive Agent Harnessing for an Open World) integration
+    h2_group = parser.add_argument_group(
+        "Harness² Recursive Agent Harnessing (google-research/harness2)"
+    )
+    h2_group.add_argument(
+        "--harness2",
+        action="store_true",
+        help="Run Google Research Harness² two-level recursive harnessing (Propose-Probe-Compose + Experience Library) over selected ATT&CK techniques",
+    )
+    h2_group.add_argument(
+        "--harness2-k",
+        type=int,
+        default=1,
+        help="Harness² recursion depth scale k: R=4k rollouts and P=3k improver calls per technique (default: 1)",
+    )
+    h2_group.add_argument(
+        "--harness2-mode",
+        default="parallel,sequential",
+        help="Harness² recursion mode(s): parallel (agg), sequential (seq), or 'parallel,sequential' (default: parallel,sequential)",
+    )
+    h2_group.add_argument(
+        "--harness2-proposer",
+        choices=["auto", "ollama", "deterministic"],
+        default="auto",
+        help="Improver/Proposer engine mode: auto (Ollama if reachable + contrastive synthesis), ollama, or deterministic (default: auto)",
+    )
+    h2_group.add_argument(
+        "--harness2-model",
+        default="fenkohq/foundation-sec-8b:latest",
+        help="Local Ollama security model for Harness² proposer notes (default: fenkohq/foundation-sec-8b:latest)",
+    )
+    h2_group.add_argument(
+        "--harness2-out",
+        default=None,
+        help="Output directory for Harness² runs, trajectories, and experience libraries (default: ./runs/edr_harness2)",
+    )
+    h2_group.add_argument(
+        "--harness2-live-exec",
+        action="store_true",
+        help="Execute live PowerShell Invoke-AtomicTest prerequisite probes during Harness² rollouts",
+    )
+    h2_group.add_argument(
+        "--harness2-judge",
+        action="store_true",
+        default=True,
+        help="Score selected Harness² runs and print the baseline vs. adapted telemetry report (enabled by default)",
+    )
+    h2_group.add_argument(
+        "--harness2-demo",
+        action="store_true",
+        help="Run the built-in Harness² deterministic accounting ledger verification demo (harness2.demo)",
+    )
+
     args = parser.parse_args()
 
     # Manual or explicit installer trigger
@@ -557,6 +610,29 @@ def main():
         install_dir = args.atomics_path if args.atomics_path != DEFAULT_ATOMICS_PATH else REPO_ROOT
         success = install_atomic_red_team(install_dir)
         sys.exit(0 if success else 1)
+
+    # Built-in Harness² self-test demo
+    if getattr(args, "harness2_demo", False):
+        import tempfile
+        from pathlib import Path
+        from harness2.core import schedule as h2_schedule
+        from harness2.demo import DemoAdapter, DemoProposer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = DemoAdapter(root)
+            proposer = DemoProposer(adapter.spec.channels["proposer"])
+            res = h2_schedule.run_domain(
+                "accounting",
+                adapter.tasks(),
+                args.harness2_k,
+                adapter=adapter,
+                prop=proposer,
+                runs_root=adapter.spec.runs_root,
+                library_root=root / "library" / str(args.harness2_k),
+            )
+            print(f"[+] Harness² Demo completed: done={res['done']}, failed={res['failed']}")
+        return
 
     # Query technique CTI info via mitreattack-python (only requires STIX data)
     if args.info:
@@ -626,10 +702,14 @@ def main():
             print(f"[-] Threat Group Resolution Error: {e}", file=sys.stderr)
             sys.exit(1)
 
+    # Default to standard discovery/execution techniques when --harness2 is invoked without -t
+    if getattr(args, "harness2", False) and not techniques and not args.all:
+        techniques = ["T1082", "T1033"]
+
     # Validate technique vs all
     if not techniques and not args.all:
         parser.error(
-            "Specify either -t/--technique, --tactic, --group, --info, --all, --matrix, or --list-techniques."
+            "Specify either -t/--technique, --tactic, --group, --info, --all, --matrix, --list-techniques, or --harness2."
         )
 
     if args.all:
@@ -664,6 +744,24 @@ def main():
         print(
             "[*] Safety Guard: Excluded T1529 (System Shutdown/Reboot) to prevent machine restart. (Use --include-reboot to override)\n"
         )
+
+    # Execute Harness² two-level recursive agent harnessing workflow if requested
+    if getattr(args, "harness2", False):
+        import harness2_edr_adapter
+
+        harness2_edr_adapter.run_edr_harness2_workflow(
+            techniques=techniques,
+            k=args.harness2_k,
+            modes_raw=args.harness2_mode,
+            proposer_mode=args.harness2_proposer,
+            ollama_model=args.harness2_model,
+            out_dir=args.harness2_out,
+            atomics_path=atomics_path,
+            module_path=module_path,
+            live_exec=args.harness2_live_exec,
+            run_judge=args.harness2_judge,
+        )
+        return
 
     # Target determination:
     # If remote credentials are provided and neither --local nor --remote was explicitly set, run on both!

@@ -150,6 +150,34 @@ usage: edr_tester.py [-h] [-t TECHNIQUE [TECHNIQUE ...]] [--matrix]
 | **Reporting** | `--report` | `PATH` | `None` | Save CSV execution log via `Default-ExecutionLogger`. |
 | **Overrides**| `--atomics-path` | `PATH` | `./atomics` | Override atomics folder directory. |
 | | `--module-path` | `PATH` | `./invoke-...` | Override `Invoke-AtomicRedTeam.psd1` file path. |
+| **Harness²** | `--harness2` | None | Flag | Run **Google Research Harness²** two-level recursive agent harnessing (`Propose–Probe–Compose` + per-tactic `Library`) across the selected ATT&CK techniques. |
+| | `--harness2-k` | `INT` | `1` | Recursion scale $k$: executes $R=4k$ rollouts and $P=3k$ improver calls per technique. |
+| | `--harness2-mode` | `MODES` | `parallel,sequential` | Recursion schedule: `parallel` (`agg`), `sequential` (`seq`), or `parallel,sequential`. |
+| | `--harness2-proposer` | `MODE` | `auto` | Improver engine: `auto` (local Ollama if reachable + contrastive synthesis), `ollama`, or `deterministic`. |
+| | `--harness2-model` | `MODEL` | `fenkohq/foundation-sec-8b:latest` | Local Ollama model used for security reasoning notes during proposal/selection. |
+| | `--harness2-out` | `PATH` | `./runs/edr_harness2` | Workspace root for Harness² rollouts, trajectories, and persistent tactic experience libraries. |
+| | `--harness2-live-exec` | None | Flag | Run live PowerShell `Invoke-AtomicTest -CheckPrereqs` probes during Harness² rollouts. |
+| | `--harness2-judge` | None | `True` | Score baseline vs. adapted selections and render the Harness² summary table. |
+| | `--harness2-demo` | None | Flag | Run the built-in Harness² deterministic accounting ledger verification suite (`harness2.demo`). |
+
+---
+
+## Google Research Harness² Integration (`arXiv:2610.14224`)
+
+Edrtest includes a native, cross-platform integration of **[Google Research Harness²: Recursive Agent Harnessing for an Open World](https://github.com/google-research/harness2)** ([`harness2/`](file:///d:/harfile/edrtest/harness2), [`harness2/benchmarks/edrtest.py`](file:///d:/harfile/edrtest/harness2/benchmarks/edrtest.py), and [`harness2_edr_adapter.py`](file:///d:/harfile/edrtest/harness2_edr_adapter.py)).
+
+1. **Task-Level Recursion (Contrastive Propose–Probe–Compose):**
+   For each MITRE ATT&CK technique (`T1082`, `T1033`, etc.), Harness² rolls out the base execution harness (`base1..base(k+1)`), proposes invariant (`inv1..invk`) and tactic-domain (`dom1..domk`) edits across the 8-component OpenCode surface (`systemprompt.md`, `guardrails.md`, `LongTermMEMORY.md`, `tool_descriptions/tool_guidance.md`, `skills/edr_telemetry_audit/SKILL.md`, `scripts/edr_probe.py`), probes each candidate on the same technique, and composes a refined harness (`agg1..aggk` / `c1..ck`) selected without ground-truth leakage.
+2. **Harnessing-Level Recursion (Persistent Per-Tactic Experience Library):**
+   After each technique completes, Harness² reflects on the contrast between the base rollout (`2/4` checks, `50.00%`) and the composed rollout (`4/4` checks, `100.00%`) and commits the adopted harness and `EXPERIENCE.md` lesson into the per-tactic library (`discovery`, `execution`, `credential-access`, etc.) to warm-start subsequent techniques.
+
+```bash
+# Run two-level Harness² recursion over Discovery techniques T1082 and T1033
+python edr_tester.py -t T1082 T1033 --harness2 --harness2-k 1 --harness2-judge
+
+# Inspect the Harness² task stream via the native Harness² CLI
+python -m harness2.cli.run_sweep --bench edr --substrate oc --k 1 --modes parallel,sequential --dry-run
+```
 
 ---
 

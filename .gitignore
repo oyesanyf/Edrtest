@@ -23,3 +23,7 @@ venv/
 # IDE files
 .vscode/
 .idea/
+
+# Harness² local run outputs & experience library caches
+runs/
+
